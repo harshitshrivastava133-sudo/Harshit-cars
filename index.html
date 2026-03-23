@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Harshit Cars</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #222;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+
+        #gameContainer {
+            position: relative;
+            box-shadow: 0 0 30px rgba(0, 0, 0, 0.8);
+            border: 4px solid #444;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+
+        #gameUI {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 10;
+        }
+
+        .hud-text {
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            margin-bottom: 10px;
+            color: #f1c40f;
+        }
+
+        #gameCanvas {
+            display: block;
+            background-color: #555;
+        }
+
+        .screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.8);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 20;
+        }
+
+        h1 {
+            font-size: 48px;
+            margin-bottom: 10px;
+            color: #f39c12;
+            text-shadow: 2px 2px 5px #000;
+        }
+
+        p {
+            font-size: 20px;
+            margin-bottom: 30px;
+        }
+
+        button {
+            padding: 15px 40px;
+            font-size: 24px;
+            font-weight: bold;
+            background-color: #e67e22;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.3);
+        }
+
+        button:hover {
+            background-color: #d35400;
+            transform: translateY(-2px);
+        }
+
+        .hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ytplayer" style="position:absolute; top:-1000px; width:10px; height:10px; opacity:0;"></div>
+    <div id="gameContainer" style="width: 600px; height: 800px;">
+        <div id="gameUI">
+            <div class="hud-text" id="scoreDisplay">Score: 0</div>
+            <div class="hud-text" id="checkpointDisplay">Checkpoints: 0</div>
+            <div class="hud-text" id="speedDisplay">Speed: 100 km/h</div>
+            <div class="hud-text" id="livesDisplay" style="color:#e74c3c;">Lives: ❤️❤️❤️</div>
+        </div>
+
+        <div id="startScreen" class="screen">
+            <h1>Harshit Cars</h1>
+            <p>Use Left/Right Arrows or A/D to steer.</p>
+            <p>Avoid traffic, get nitro boosts (🟢), beat the CPU (🔴)!</p>
+            <button id="startBtn">Start Race</button>
+        </div>
+
+        <div id="gameOverScreen" class="screen hidden">
+            <h1>Game Over</h1>
+            <p id="finalScore"></p>
+            <button id="restartBtn">Play Again</button>
+        </div>
+
+        <canvas id="gameCanvas" width="600" height="800"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const checkpointDisplay = document.getElementById('checkpointDisplay');
+        const speedDisplay = document.getElementById('speedDisplay');
+        const livesDisplay = document.getElementById('livesDisplay');
+
+        // YouTube Music Player setup
+        let ytPlayer;
+        const tag = document.createElement('script');
+        tag.src = "https://www.youtube.com/iframe_api";
+        const firstScriptTag = document.getElementsByTagName('script')[0];
+        firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+
+        window.onYouTubeIframeAPIReady = function() {
+            ytPlayer = new YT.Player('ytplayer', {
+                height: '10',
+                width: '10',
+                videoId: 'KhnVcRZsqFM', // Honey Singh - Desi Kalakaar
+                playerVars: {
+                    'autoplay': 0,
+                    'controls': 0,
+                    'loop': 1,
+                    'playlist': 'KhnVcRZsqFM' 
+                }
+            });
+        };
+
+        // Game State
+        let isPlaying = false;
+        let score = 0;
+        let checkpoints = 0;
+        let lives = 3;
+        let baseSpeed = 6;
+        let speedMultiplier = 1;
+        let distanceTraveled = 0;
+        let roadOffset = 0;
+
+        // Entities
+        let player = { x: 200, y: 650, width: 45, height: 90, color: '#3498db', speedX: 6, boostTimer: 0 };
+        let cpu = { x: 350, y: 650, width: 45, height: 90, color: '#e74c3c', speedX: 4.5 };
+        let obstacles = [];
+        let boosts = [];
+        let sceneries = [];
+        
+        let keys = {};
+
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        document.getElementById('startBtn').addEventListener('click', startGame);
+        document.getElementById('restartBtn').addEventListener('click', startGame);
+
+        function startGame() {
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            
+            score = 0;
+            checkpoints = 0;
+            lives = 3;
+            livesDisplay.innerText = 'Lives: ❤️❤️❤️';
+            baseSpeed = 6;
+            speedMultiplier = 1;
+            distanceTraveled = 0;
+            
+            player.x = 200;
+            player.y = 650;
+            player.boostTimer = 0;
+            
+            cpu.x = 350;
+            cpu.y = 650;
+            
+            obstacles = [];
+            boosts = [];
+            sceneries = [];
+            isPlaying = true;
+            
+            if (ytPlayer && typeof ytPlayer.playVideo === 'function') {
+                ytPlayer.playVideo();
+            }
+            
+            requestAnimationFrame(gameLoop);
+        }
+
+        function spawnScenery() {
+            if (Math.random() < 0.05) {
+                // Trees / Buildings on the side
+                const isLeft = Math.random() > 0.5;
+                const x = isLeft ? Math.random() * 30 : canvas.width - 30 - Math.random() * 30;
+                sceneries.push({
+                    x: x,
+                    y: -100,
+                    width: 30 + Math.random() * 20,
+                    height: 50 + Math.random() * 50,
+                    color: Math.random() > 0.5 ? '#27ae60' : '#8e44ad'
+                });
+            }
+        }
+
+        function spawnObstacle() {
+            if (Math.random() < 0.012) { // Reduced traffic
+                let x = Math.random() * (canvas.width - 150) + 50; // Keep roughly in lanes
+                const isTruck = Math.random() < 0.2;
+                obstacles.push({ 
+                    x: x, 
+                    y: -150, 
+                    width: isTruck ? 55 : 40, 
+                    height: isTruck ? 130 : 80, 
+                    color: isTruck ? '#e67e22' : '#95a5a6' 
+                });
+            }
+        }
+
+        function spawnBoost() {
+            if (Math.random() < 0.008) {
+                let x = Math.random() * (canvas.width - 100) + 50;
+                boosts.push({ x: x, y: -50, width: 30, height: 30, color: '#2ecc71' });
+            }
+        }
+
+        function rectIntersect(r1, r2) {
+            return !(r2.x > r1.x + r1.width || 
+                     r2.x + r2.width < r1.x || 
+                     r2.y > r1.y + r1.height ||
+                     r2.y + r2.height < r1.y);
+        }
+
+        function update() {
+            if (!isPlaying) return;
+
+            let currentSpeed = baseSpeed * speedMultiplier;
+            if (player.boostTimer > 0) {
+                currentSpeed *= 1.6;
+                player.boostTimer--;
+            }
+            if (player.invulnerableTimer > 0) {
+                player.invulnerableTimer--;
+            }
+
+            roadOffset += currentSpeed;
+            if (roadOffset > 100) roadOffset = 0;
+
+            distanceTraveled += currentSpeed;
+            score = Math.floor(distanceTraveled / 100);
+            
+            // Level up / Checkpoints
+            if (score > 0 && score % 150 === 0 && checkpoints < Math.floor(score / 150)) {
+                checkpoints++;
+                // Increase difficulty periodically
+                if (checkpoints % 2 === 0) {
+                    baseSpeed += 1.5;
+                    cpu.speedX += 0.5;
+                }
+            }
+
+            // Player movement
+            if (keys['ArrowLeft'] || keys['KeyA']) player.x -= player.speedX;
+            if (keys['ArrowRight'] || keys['KeyD']) player.x += player.speedX;
+
+            // Bounds restriction
+            player.x = Math.max(10, Math.min(canvas.width - player.width - 10, player.x));
+
+            // CPU AI
+            let targetX = cpu.x;
+            let closestDist = Infinity;
+            
+            // Danger Avoidance
+            obstacles.forEach(obs => {
+                if (obs.y < cpu.y && obs.y > cpu.y - 350) {
+                    let d = Math.abs(obs.x - cpu.x);
+                    if (d < 100 && d < closestDist) {
+                        if (obs.x < cpu.x && cpu.x + 100 < canvas.width) targetX = cpu.x + 80;
+                        else if (cpu.x - 80 > 0) targetX = cpu.x - 80;
+                        closestDist = d;
+                    }
+                }
+            });
+            
+            // If no danger, try to catch boost or stay centered
+            if (closestDist === Infinity) {
+                let closestBoost = null;
+                let bDist = Infinity;
+                boosts.forEach(b => {
+                    if (b.y < cpu.y && b.y > cpu.y - 400) {
+                        let d = Math.abs(b.x - cpu.x);
+                        if (d < bDist) { bDist = d; closestBoost = b; }
+                    }
+                });
+                
+                if (closestBoost) targetX = closestBoost.x;
+                else targetX = canvas.width / 2 + 50; 
+            }
+            
+            if (cpu.x < targetX - 5) cpu.x += cpu.speedX;
+            else if (cpu.x > targetX + 5) cpu.x -= cpu.speedX;
+            cpu.x = Math.max(10, Math.min(canvas.width - cpu.width - 10, cpu.x));
+
+            // Spawners
+            spawnObstacle();
+            spawnBoost();
+            spawnScenery();
+
+            // Scenery update
+            for (let i = sceneries.length - 1; i >= 0; i--) {
+                sceneries[i].y += currentSpeed * 1.2;
+                if (sceneries[i].y > canvas.height) sceneries.splice(i, 1);
+            }
+
+            // Obstacles update
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                obstacles[i].y += currentSpeed * 0.7; // Obstacles move slower than player
+                if (obstacles[i].y > canvas.height) {
+                    obstacles.splice(i, 1);
+                } else {
+                    if (rectIntersect(player, obstacles[i])) {
+                        if (!player.invulnerableTimer) {
+                            lives--;
+                            livesDisplay.innerText = 'Lives: ' + '❤️'.repeat(Math.max(0, lives));
+                            obstacles.splice(i, 1);
+                            if (lives <= 0) {
+                                gameOver();
+                            } else {
+                                player.invulnerableTimer = 120;
+                            }
+                        }
+                    } else if (rectIntersect(cpu, obstacles[i])) {
+                        // CPU penalties
+                        cpu.y += 30; // Push CPU back
+                        obstacles.splice(i, 1);
+                    }
+                }
+            }
+
+            // Boosts update
+            for (let i = boosts.length - 1; i >= 0; i--) {
+                boosts[i].y += currentSpeed;
+                if (boosts[i].y > canvas.height) {
+                    boosts.splice(i, 1);
+                } else if (rectIntersect(player, boosts[i])) {
+                    player.boostTimer = 180; // 3 seconds at 60fps
+                    boosts.splice(i, 1);
+                } else if (rectIntersect(cpu, boosts[i])) {
+                    cpu.y = Math.max(400, cpu.y - 20); // Small bump forward for CPU
+                    boosts.splice(i, 1);
+                }
+            }
+            
+            // CPU recovery
+            if (cpu.y > 650) cpu.y -= 0.5;
+            if (cpu.y < 650) cpu.y += 0.5;
+
+            // UI Update
+            scoreDisplay.innerText = `Score: ${score}`;
+            checkpointDisplay.innerText = `Checkpoints: ${checkpoints}`;
+            speedDisplay.innerText = `Speed: ${Math.floor(currentSpeed * 15)} km/h`;
+        }
+
+        function drawObstacle(o) {
+            // Shadow
+            ctx.fillStyle = 'rgba(0,0,0,0.4)';
+            ctx.fillRect(o.x + 8, o.y + 8, o.width, o.height);
+            
+            // Wheels
+            const wheelW = 6;
+            const wheelH = o.height > 100 ? 25 : 16;
+            ctx.fillStyle = '#111';
+            ctx.beginPath();
+            ctx.roundRect(o.x - 2, o.y + 15, wheelW, wheelH, 2);
+            ctx.roundRect(o.x + o.width - wheelW + 2, o.y + 15, wheelW, wheelH, 2);
+            ctx.roundRect(o.x - 2, o.y + o.height - 25 - (wheelH-16), wheelW, wheelH, 2);
+            ctx.roundRect(o.x + o.width - wheelW + 2, o.y + o.height - 25 - (wheelH-16), wheelW, wheelH, 2);
+            if (o.height > 100) {
+                ctx.roundRect(o.x - 2, o.y + o.height / 2 - 10, wheelW, wheelH, 2);
+                ctx.roundRect(o.x + o.width - wheelW + 2, o.y + o.height / 2 - 10, wheelW, wheelH, 2);
+            }
+            ctx.fill();
+
+            // Body
+            let gradient = ctx.createLinearGradient(o.x, o.y, o.x + o.width, o.y);
+            gradient.addColorStop(0, '#333');
+            gradient.addColorStop(0.2, o.color);
+            gradient.addColorStop(0.8, o.color);
+            gradient.addColorStop(1, '#333');
+            
+            ctx.fillStyle = gradient;
+            ctx.beginPath();
+            ctx.roundRect(o.x, o.y, o.width, o.height, 6);
+            ctx.fill();
+
+            if (o.height > 100) {
+                ctx.fillStyle = '#2c3e50';
+                ctx.fillRect(o.x + 5, o.y + o.height - 15, o.width - 10, 10);
+                
+                ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+                ctx.lineWidth = 2;
+                for (let i = 10; i < o.height - 20; i += 15) {
+                    ctx.beginPath();
+                    ctx.moveTo(o.x + 2, o.y + i);
+                    ctx.lineTo(o.x + o.width - 2, o.y + i);
+                    ctx.stroke();
+                }
+            } else {
+                ctx.fillStyle = '#2c3e50';
+                ctx.beginPath();
+                ctx.roundRect(o.x + 5, o.y + 20, o.width - 10, 15, 3);
+                ctx.roundRect(o.x + 8, o.y + o.height - 25, o.width - 16, 12, 3);
+                ctx.fill();
+                
+                let roofGrad = ctx.createLinearGradient(o.x + 8, o.y, o.x + o.width - 8, o.y);
+                roofGrad.addColorStop(0, '#111');
+                roofGrad.addColorStop(0.5, o.color);
+                roofGrad.addColorStop(1, '#111');
+                ctx.fillStyle = roofGrad;
+                ctx.beginPath();
+                ctx.roundRect(o.x + 8, o.y + 35, o.width - 16, o.height - 60, 4);
+                ctx.fill();
+            }
+
+            // Tail lights
+            ctx.fillStyle = '#c0392b';
+            ctx.beginPath();
+            ctx.roundRect(o.x + 4, o.y + o.height - 6, 8, 4, 1);
+            ctx.roundRect(o.x + o.width - 12, o.y + o.height - 6, 8, 4, 1);
+            ctx.fill();
+        }
+
+        function drawCar(car, isCpu=false) {
+            if (!isCpu && car.invulnerableTimer && Math.floor(car.invulnerableTimer / 10) % 2 === 0) return;
+            // Shadow
+            ctx.fillStyle = 'rgba(0,0,0,0.4)';
+            ctx.fillRect(car.x + 8, car.y + 8, car.width, car.height);
+            
+            // Wheels
+            const wheelW = 6;
+            const wheelH = 16;
+            ctx.fillStyle = '#111';
+            ctx.beginPath();
+            ctx.roundRect(car.x - 2, car.y + 15, wheelW, wheelH, 2);
+            ctx.roundRect(car.x + car.width - wheelW + 2, car.y + 15, wheelW, wheelH, 2);
+            ctx.roundRect(car.x - 2, car.y + car.height - 25, wheelW, wheelH, 2);
+            ctx.roundRect(car.x + car.width - wheelW + 2, car.y + car.height - 25, wheelW, wheelH, 2);
+            ctx.fill();
+
+            // Chassis gradient
+            let gradient = ctx.createLinearGradient(car.x, car.y, car.x + car.width, car.y);
+            gradient.addColorStop(0, '#222');
+            gradient.addColorStop(0.2, car.color);
+            gradient.addColorStop(0.8, car.color);
+            gradient.addColorStop(1, '#222');
+            
+            ctx.fillStyle = gradient;
+            ctx.beginPath();
+            ctx.roundRect(car.x, car.y, car.width, car.height, 10);
+            ctx.fill();
+
+            // Windshield
+            ctx.fillStyle = '#2c3e50';
+            ctx.beginPath();
+            ctx.roundRect(car.x + 5, car.y + 20, car.width - 10, 15, 3);
+            ctx.fill();
+            ctx.fillStyle = 'rgba(255,255,255,0.15)';
+            ctx.beginPath();
+            ctx.moveTo(car.x + 8, car.y + 22);
+            ctx.lineTo(car.x + car.width - 8, car.y + 22);
+            ctx.lineTo(car.x + car.width - 15, car.y + 30);
+            ctx.lineTo(car.x + 8, car.y + 30);
+            ctx.fill();
+
+            // Rear window
+            ctx.fillStyle = '#2c3e50';
+            ctx.beginPath();
+            ctx.roundRect(car.x + 8, car.y + car.height - 25, car.width - 16, 12, 3);
+            ctx.fill();
+
+            // Roof
+            let roofGrad = ctx.createLinearGradient(car.x + 8, car.y, car.x + car.width - 8, car.y);
+            roofGrad.addColorStop(0, '#111');
+            roofGrad.addColorStop(0.5, car.color);
+            roofGrad.addColorStop(1, '#111');
+            ctx.fillStyle = roofGrad;
+            ctx.beginPath();
+            ctx.roundRect(car.x + 8, car.y + 35, car.width - 16, car.height - 60, 4);
+            ctx.fill();
+
+            // Headlights
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.roundRect(car.x + 6, car.y + 2, 8, 4, 2);
+            ctx.roundRect(car.x + car.width - 14, car.y + 2, 8, 4, 2);
+            ctx.fill();
+            
+            // Headlight beams
+            ctx.fillStyle = 'rgba(255, 255, 200, 0.15)';
+            ctx.beginPath();
+            ctx.moveTo(car.x + 10, car.y + 2);
+            ctx.lineTo(car.x - 15, car.y - 60);
+            ctx.lineTo(car.x + 25, car.y - 60);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(car.x + car.width - 10, car.y + 2);
+            ctx.lineTo(car.x + car.width - 25, car.y - 60);
+            ctx.lineTo(car.x + car.width + 15, car.y - 60);
+            ctx.fill();
+
+            // Tail lights
+            ctx.fillStyle = '#c0392b';
+            ctx.beginPath();
+            ctx.roundRect(car.x + 6, car.y + car.height - 6, 10, 4, 2);
+            ctx.roundRect(car.x + car.width - 16, car.y + car.height - 6, 10, 4, 2);
+            ctx.fill();
+
+            // Side Mirrors
+            ctx.fillStyle = car.color;
+            ctx.beginPath();
+            ctx.roundRect(car.x - 3, car.y + 28, 4, 6, 2);
+            ctx.roundRect(car.x + car.width - 1, car.y + 28, 4, 6, 2);
+            ctx.fill();
+
+            // Label
+            ctx.fillStyle = 'rgba(255,255,255,0.8)';
+            ctx.font = '10px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText(isCpu ? 'CPU' : 'P1', car.x + car.width/2, car.y + car.height / 2 + 5);
+        }
+
+        function draw() {
+            // Dirt background
+            ctx.fillStyle = '#a0785a'; // Indian highway sides
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Road
+            ctx.fillStyle = '#34495e';
+            ctx.fillRect(40, 0, canvas.width - 80, canvas.height);
+
+            // Left / Right markers (solid)
+            ctx.fillStyle = '#bdc3c7';
+            ctx.fillRect(45, 0, 5, canvas.height);
+            ctx.fillRect(canvas.width - 50, 0, 5, canvas.height);
+
+            // Divider markings
+            ctx.strokeStyle = '#ecf0f1';
+            ctx.beginPath();
+            ctx.setLineDash([40, 40]);
+            ctx.lineDashOffset = -roadOffset;
+            
+            // 3 lanes
+            ctx.moveTo(canvas.width / 3, 0);
+            ctx.lineTo(canvas.width / 3, canvas.height);
+            
+            ctx.moveTo((canvas.width / 3) * 2, 0);
+            ctx.lineTo((canvas.width / 3) * 2, canvas.height);
+            
+            ctx.lineWidth = 6;
+            ctx.stroke();
+
+            // Scenery
+            sceneries.forEach(s => {
+                ctx.fillStyle = s.color;
+                ctx.beginPath();
+                ctx.roundRect(s.x, s.y, s.width, s.height, 5);
+                ctx.fill();
+            });
+
+            // Boosters
+            boosts.forEach(b => {
+                ctx.fillStyle = b.color;
+                ctx.beginPath();
+                ctx.arc(b.x + b.width/2, b.y + b.height/2, b.width/2, 0, Math.PI * 2);
+                ctx.fill();
+                
+                ctx.fillStyle = 'white';
+                ctx.font = '16px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('⚡', b.x + b.width/2, b.y + b.height/2 + 5);
+            });
+
+            // Obstacles
+            obstacles.forEach(o => {
+                drawObstacle(o);
+            });
+
+            // Cars
+            drawCar(cpu, true);
+            drawCar(player, false);
+            
+            // Boost exhaust effect
+            if (player.boostTimer > 0) {
+                ctx.fillStyle = '#e74c3c';
+                ctx.beginPath();
+                ctx.moveTo(player.x + 10, player.y + player.height);
+                ctx.lineTo(player.x + 22, player.y + player.height + 25 + Math.random()*15);
+                ctx.lineTo(player.x + 35, player.y + player.height);
+                ctx.fill();
+                
+                ctx.fillStyle = '#f1c40f';
+                ctx.beginPath();
+                ctx.moveTo(player.x + 15, player.y + player.height);
+                ctx.lineTo(player.x + 22, player.y + player.height + 10 + Math.random()*10);
+                ctx.lineTo(player.x + 30, player.y + player.height);
+                ctx.fill();
+            }
+        }
+
+        function gameLoop() {
+            if (!isPlaying) return;
+            
+            update();
+            draw();
+            
+            requestAnimationFrame(gameLoop);
+        }
+
+        function gameOver() {
+            isPlaying = false;
+            
+            if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
+                ytPlayer.pauseVideo();
+            }
+            
+            gameOverScreen.classList.remove('hidden');
+            document.getElementById('finalScore').innerText = `You crashed! Final Score: ${score} - Checkpoints: ${checkpoints}`;
+        }
+    </script>
+</body>
+</html>
